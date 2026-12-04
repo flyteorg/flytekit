@@ -4,7 +4,7 @@ import json
 import sys
 import tempfile
 import typing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional
 
@@ -190,6 +190,24 @@ def test_datetime_type():
     fmt_v = "2024-07-29 13:47:07.643004+00:00"
     d = t.convert(fmt_v, None, None)
     _datetime_helper(t, fmt_v, d)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("2024-07-29T13:47:07+05:00", datetime(2024, 7, 29, 13, 47, 7, tzinfo=timezone(timedelta(hours=5)))),
+        ("2024-07-29T13:47:07.643004", datetime(2024, 7, 29, 13, 47, 7, 643004)),
+        ("2024-07-29T13:47:07Z", datetime(2024, 7, 29, 13, 47, 7, tzinfo=timezone.utc)),
+        ("2024-07-29T13:47:07+00:00 + 1d", datetime(2024, 7, 30, 13, 47, 7, tzinfo=timezone.utc)),
+    ],
+)
+def test_datetime_type_iso8601_t_separator(value, expected):
+    assert DateTimeType().convert(value, None, None) == expected
+
+
+def test_datetime_type_invalid_value_with_space():
+    with pytest.raises(click.BadParameter):
+        DateTimeType().convert("not a date", None, None)
 
 
 def test_json_type():
