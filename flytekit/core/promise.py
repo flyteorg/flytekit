@@ -477,8 +477,12 @@ class Promise(object):
     def __hash__(self):
         return hash(id(self))
 
-    def __rshift__(self, other: Union[Promise, VoidPromise]):
-        if not self.is_ready and other.ref:
+    def __rshift__(
+        self, other: Union[Promise, VoidPromise, Tuple[Promise, ...]]
+    ) -> Union[Promise, VoidPromise, Tuple[Promise, ...]]:
+        if isinstance(other, tuple):
+            self >> other[0]
+        elif not self.is_ready and other.ref:
             self.ref.node.runs_before(other.ref.node)
         return other
 
@@ -815,17 +819,15 @@ def create_task_output(
             val.with_overrides(*args, **kwargs)
             return self
 
-        def runs_before(self, other: Any):
-            """
-            This function is just here to allow local workflow execution to run. See the corresponding function in
-            flytekit.core.node.Node for more information. Local workflow execution in the manual ``create_node``
-            paradigm is already determined by the order in which the nodes were created.
-            """
-            # TODO: If possible, add a check and raise an Exception if create_node was not called in the correct order.
+        def runs_before(self, other: Union[Promise, VoidPromise, Tuple[Promise, ...]]) -> Output:
+            """Record the dependency during compilation; local execution already follows call order."""
+            cast(Tuple[Promise, ...], self)[0] >> other
             return self
 
-        def __rshift__(self, other: Any):
-            # See comment for runs_before
+        def __rshift__(
+            self, other: Union[Promise, VoidPromise, Tuple[Promise, ...]]
+        ) -> Union[Promise, VoidPromise, Tuple[Promise, ...]]:
+            self.runs_before(other=other)
             return other
 
     return Output(*promises)  # type: ignore
@@ -1029,8 +1031,12 @@ class VoidPromise(object):
     def ref(self) -> Optional[NodeOutput]:
         return self._ref
 
-    def __rshift__(self, other: Union[Promise, VoidPromise]):
-        if self.ref and other.ref:
+    def __rshift__(
+        self, other: Union[Promise, VoidPromise, Tuple[Promise, ...]]
+    ) -> Union[Promise, VoidPromise, Tuple[Promise, ...]]:
+        if isinstance(other, tuple):
+            self >> other[0]
+        elif self.ref and other.ref:
             self.ref.node.runs_before(other.ref.node)
         return other
 

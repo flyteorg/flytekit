@@ -18,6 +18,7 @@ from flytekit.exceptions.user import FlyteAssertion
 from flytekit.extras.accelerators import A100, T4
 from flytekit.image_spec.image_spec import ImageBuildEngine
 from flytekit.models import literals as _literal_models
+from flytekit.models.admin.workflow import WorkflowSpec
 from flytekit.models.task import Resources as _resources_models
 from flytekit.tools.translator import get_serializable
 
@@ -208,6 +209,101 @@ def test_promise_chaining():
 
     wf(x=3)
     wf1(x=3)
+
+
+@pytest.mark.parametrize("use_runs_before", [False, True])
+def test_multi_output_promise_chaining(use_runs_before: bool) -> None:
+    class Pair(typing.NamedTuple):
+        ref: int
+        label: str
+
+    class Single(typing.NamedTuple):
+        value: int
+
+    @task
+    def named_pair() -> Pair:
+        return Pair(ref=1, label="ready")
+
+    @task
+    def plain_pair() -> tuple[int, str]:
+        return 2, "next"
+
+    @task
+    def named_single() -> Single:
+        return Single(value=3)
+
+    @task
+    def finish() -> int:
+        return 4
+
+    @workflow
+    def ordered() -> int:
+        first = named_pair()
+        second = plain_pair()
+        third = named_single()
+        last = finish()
+        if use_runs_before:
+            first.runs_before(other=second)
+            second.runs_before(other=third)
+            third.runs_before(other=last)
+        else:
+            first >> second >> third >> last
+        return last
+
+    spec: WorkflowSpec = typing.cast(
+        WorkflowSpec,
+        get_serializable(
+            entity_mapping=OrderedDict(),
+            settings=flytekit.configuration.SerializationSettings(
+                project="test",
+                domain="development",
+                version="test",
+                image_config=ImageConfig(default_image=Image(name="default", fqn="image", tag="test")),
+            ),
+            entity=ordered,
+        ),
+    )
+    assert [node.upstream_node_ids for node in spec.template.nodes] == [[], ["n0"], ["n1"], ["n2"]]
+    assert ordered() == 4
+
+
+@pytest.mark.parametrize("from_void", [False, True])
+def test_promise_chaining_to_tuple(from_void: bool) -> None:
+    @task
+    def start() -> None:
+        pass
+
+    @task
+    def pair() -> tuple[int, int]:
+        return 1, 2
+
+    @task
+    def finish() -> int:
+        return 3
+
+    @workflow
+    def ordered() -> int:
+        first = start() if from_void else finish()
+        second = pair()
+        last = finish()
+        first >> second >> last
+        return last
+
+    spec: WorkflowSpec = typing.cast(
+        WorkflowSpec,
+        get_serializable(
+            entity_mapping=OrderedDict(),
+            settings=flytekit.configuration.SerializationSettings(
+                project="test",
+                domain="development",
+                version="test",
+                image_config=ImageConfig(default_image=Image(name="default", fqn="image", tag="test")),
+            ),
+            entity=ordered,
+        ),
+    )
+    assert [node.upstream_node_ids for node in spec.template.nodes] == [[], ["n0"], ["n1"]]
+    assert ordered() == 3
 
 
 def test_resource_request_override():
