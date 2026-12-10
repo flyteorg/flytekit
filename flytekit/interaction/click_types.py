@@ -235,6 +235,13 @@ class DateTimeType(click.DateTime):
             if value == self._TODAY_FMT:
                 n = datetime.datetime.now()
                 return datetime.datetime(n.year, n.month, n.day)
+        if isinstance(value, str):
+            # click's fixed formats reject ISO 8601 values with a UTC offset or fractional seconds,
+            # e.g. the output of datetime.isoformat(). Python 3.10 also rejects a trailing "Z".
+            try:
+                return datetime.datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+            except ValueError:
+                pass
         return super().convert(value, param, ctx)
 
     def convert(
@@ -261,8 +268,6 @@ class DateTimeType(click.DateTime):
                 if parts[1] == "-":
                     return dt - delta
                 return dt + delta
-            else:
-                value = datetime.datetime.fromisoformat(value)
 
         return self._datetime_from_format(value, param, ctx)
 
