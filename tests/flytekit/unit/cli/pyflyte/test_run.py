@@ -16,6 +16,7 @@ from flytekit.clis.sdk_in_container import pyflyte
 from flytekit.clis.sdk_in_container.run import (
     RunLevelParams,
     get_entities_in_file,
+    is_optional,
     run_command, WorkflowCommand,
 )
 from flytekit.configuration import Config, Image, ImageConfig
@@ -26,6 +27,7 @@ from flytekit.image_spec.image_spec import (
 )
 from flytekit.interaction.click_types import DirParamType, FileParamType
 from flytekit.remote import FlyteRemote
+import typing
 from typing import Iterator, List, Optional
 from flytekit.types.iterator import JSON
 from flytekit import workflow, LaunchPlan
@@ -1051,3 +1053,44 @@ def test_remote_workflow_with_optional_arg(mock_run_remote, mock_remote):
     assert result.exit_code == 0
     mock_remote_instance.fetch_workflow.assert_called_once()
     mock_run_remote.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "python_type, expected",
+    [
+        (Optional[str], True),
+        (str | None, True),
+        (None | str, True),
+        (typing.Union[str, int], False),
+        (str | int, False),
+        (str, False),
+    ],
+)
+def test_is_optional(python_type, expected):
+    assert is_optional(python_type) is expected
+
+
+@mock.patch("flytekit.configuration.plugin.FlyteRemote", spec=FlyteRemote)
+@mock.patch("flytekit.clis.sdk_in_container.run.run_remote")
+def test_remote_task_sends_unset_pep604_optional_input(mock_run_remote, mock_remote, tmp_path):
+    # A remote task execution needs every input, so an unset ``X | None`` input must be sent as None.
+    module = tmp_path / "pep604_task.py"
+    module.write_text(
+        "from flytekit import task\n\n"
+        "@task\n"
+        "def t(a: int, b: str | None = None) -> int:\n"
+        "    return a\n"
+    )
+    mock_remote.return_value = mock.MagicMock()
+
+    runner = CliRunner()
+    result = runner.invoke(
+        pyflyte.main,
+        ["run", "--remote", str(module), "t", "--a", "1"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stdout
+    args, _ = mock_run_remote.call_args
+    assert "b" in args[4]
+    assert args[4]["b"] is None

@@ -6,6 +6,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import types
 import typing
 import typing as t
 from dataclasses import dataclass, field, fields
@@ -664,9 +665,9 @@ def _update_flyte_context(params: RunLevelParams) -> FlyteContext.Builder:
 
 def is_optional(_type):
     """
-    Checks if the given type is Optional Type
+    Checks if the given type is Optional Type, spelled ``Optional[X]`` or ``X | None``
     """
-    return typing.get_origin(_type) is typing.Union and type(None) in typing.get_args(_type)
+    return typing.get_origin(_type) in (typing.Union, types.UnionType) and type(None) in typing.get_args(_type)
 
 
 def run_command(ctx: click.Context, entity: typing.Union[PythonFunctionWorkflow, PythonTask, LaunchPlan]):
