@@ -1,3 +1,6 @@
+# Resolve ONNX's binary dependencies together with the NumPy 1 test cap.
+numpy<2.0.0; python_version < "3.13"
+onnx
 onnxruntime
 # scikit-learn (via skl2onnx) pulls scipy, whose 1.18 line requires numpy>=2 and uses
 # np.long. CI forces numpy<2 for onnx, so cap scipy to its last numpy<2 line to avoid the
