@@ -93,6 +93,19 @@ def test_image_spec(mock_image_spec_builder, monkeypatch):
     assert image_spec.commands == ["echo hello"]
 
 
+def test_is_container_while_serializing(monkeypatch):
+    image_spec = ImageSpec(name="isc", builder="dummy", registry="localhost:30001")
+    monkeypatch.delenv(_F_IMG_ID, raising=False)
+    assert image_spec.is_container() is True
+
+    ctx = context_manager.FlyteContextManager.current_context()
+    ss = SerializationSettings(image_config=ImageConfig.auto_default_image())
+    with context_manager.FlyteContextManager.with_context(ctx.with_serialization_settings(ss)):
+        assert image_spec.is_container() is False
+        monkeypatch.setenv(_F_IMG_ID, image_spec.id)
+        assert image_spec.is_container() is True
+
+
 @pytest.mark.skipif(
     os.environ.get("_FLYTEKIT_TEST_IMAGE_BUILD_ENGINE", "0") == "0",
     reason="Set _FLYTEKIT_TEST_IMAGE_BUILD_ENGINE=1 to run this test",
