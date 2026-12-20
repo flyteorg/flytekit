@@ -1,8 +1,11 @@
-from typing import TYPE_CHECKING, Optional, Tuple
+import os
+from typing import TYPE_CHECKING, Iterator, Optional, Tuple
 
 from flyteidl.core.literals_pb2 import LiteralMap
 
 from flytekit import lazy_module
+from flytekit.core.data_persistence import FileAccessProvider
+from flytekit.loggers import logger
 from flytekit.models.literals import Literal, LiteralCollection
 from flytekit.models.literals import LiteralMap as ModelLiteralMap
 
@@ -32,6 +35,39 @@ def _recursive_hash_placement(literal: Literal) -> Literal:
         return Literal(map=ModelLiteralMap(literal_map))
     else:
         return literal
+
+
+def _blob_uris(literal: Literal) -> Iterator[str]:
+    """Yields the uris of the files, directories and structured datasets referenced by a literal."""
+    if literal.collection is not None:
+        for lit in literal.collection.literals:
+            yield from _blob_uris(lit)
+    elif literal.map is not None:
+        for lit in literal.map.literals.values():
+            yield from _blob_uris(lit)
+    elif literal.scalar is not None:
+        scalar = literal.scalar
+        if scalar.blob is not None:
+            yield scalar.blob.uri
+        elif scalar.structured_dataset is not None and scalar.structured_dataset.uri:
+            yield scalar.structured_dataset.uri
+        elif scalar.union is not None:
+            yield from _blob_uris(scalar.union.value)
+
+
+def _missing_local_path(literal_map: ModelLiteralMap) -> Optional[str]:
+    """
+    Local executions don't upload outputs, so a cached output can point at a local file that a later task moved or
+    deleted, or that the OS cleaned out of a temp directory. Returns the first such path, if any.
+    """
+    for literal in literal_map.literals.values():
+        for uri in _blob_uris(literal):
+            if FileAccessProvider.is_remote(uri):
+                continue
+            path = uri[len("file://") :] if uri.startswith("file://") else uri
+            if not os.path.exists(path):
+                return uri
+    return None
 
 
 def _calculate_cache_key(
@@ -96,15 +132,24 @@ class LocalTaskCache(object):
         # use the installed flyteidl proto messages) and then convert it to a model object. This will guarantee
         # that the object is in the correct format.
         if isinstance(serialized_obj, ModelLiteralMap):
-            return ModelLiteralMap.from_flyte_idl(ModelLiteralMap.to_flyte_idl(serialized_obj))
+            literal_map = ModelLiteralMap.from_flyte_idl(ModelLiteralMap.to_flyte_idl(serialized_obj))
         elif isinstance(serialized_obj, bytes):
             # If it is a bytes object, then it is a serialized proto object.
             # We need to convert it to a model object first.o
             pb_literal_map = LiteralMap()
             pb_literal_map.ParseFromString(serialized_obj)
-            return ModelLiteralMap.from_flyte_idl(pb_literal_map)
+            literal_map = ModelLiteralMap.from_flyte_idl(pb_literal_map)
         else:
             raise ValueError(f"Unexpected object type {type(serialized_obj)}")
+
+        missing = _missing_local_path(literal_map)
+        if missing is not None:
+            logger.warning(
+                f"Ignoring the cached outputs of task {task_name} because the local path {missing} they point to no "
+                f"longer exists; the task will run again."
+            )
+            return None
+        return literal_map
 
     @staticmethod
     def set(

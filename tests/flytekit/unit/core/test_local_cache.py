@@ -27,6 +27,8 @@ from flytekit.core.type_engine import TypeEngine
 from flytekit.core.workflow import workflow
 from flytekit.models.literals import Literal, LiteralCollection, LiteralMap, Primitive, Scalar
 from flytekit.models.types import LiteralType, SimpleType
+from flytekit.types.directory import FlyteDirectory
+from flytekit.types.file import FlyteFile
 from flytekit.types.schema import FlyteSchema
 
 # Global counter used to validate number of calls to cache
@@ -651,6 +653,73 @@ def test_cache_old_version_of_literal_map():
     # Now load the same object from the cache and confirm that the `_offloaded_metadata` attribute is now present
     loaded_literal_map = LocalTaskCache.get("t.produce_dc", "1", LiteralMap(literals={}), ())
     assert hasattr(loaded_literal_map.literals['o0'], "_offloaded_metadata") is True
+
+
+@pytest.mark.serial
+def test_cached_file_output_moved_by_downstream_task(tmp_path):
+    # https://github.com/flyteorg/flyte/issues/6393
+    @task(cache=True, cache_version="v1")
+    def create_file() -> FlyteFile:
+        global n_cached_task_calls
+        n_cached_task_calls += 1
+        path = tmp_path / f"out-{n_cached_task_calls}.txt"
+        path.write_text("hello")
+        return FlyteFile(path=str(path))
+
+    @task
+    def read_file(f: FlyteFile) -> str:
+        return pathlib.Path(f.download()).read_text()
+
+    @task
+    def move_file(f: FlyteFile) -> str:
+        path = f.download()
+        moved = path + ".processed"
+        pathlib.Path(path).rename(moved)
+        return pathlib.Path(moved).read_text()
+
+    @workflow
+    def read_wf() -> str:
+        return read_file(f=create_file())
+
+    @workflow
+    def move_wf() -> str:
+        return move_file(f=create_file())
+
+    assert read_wf() == "hello"
+    assert read_wf() == "hello"
+    assert n_cached_task_calls == 1
+
+    assert move_wf() == "hello"
+    assert n_cached_task_calls == 1
+    # The cached output was moved away, so the task runs again instead of failing on the missing file.
+    assert move_wf() == "hello"
+    assert n_cached_task_calls == 2
+
+
+@pytest.mark.serial
+def test_cached_directory_in_list_deleted(tmp_path):
+    @task(cache=True, cache_version="v1")
+    def make_dirs() -> List[FlyteDirectory]:
+        global n_cached_task_calls
+        n_cached_task_calls += 1
+        d = tmp_path / f"dir-{n_cached_task_calls}"
+        d.mkdir()
+        (d / "a.txt").write_text("a")
+        return [FlyteDirectory(path=str(d))]
+
+    @workflow
+    def wf() -> List[FlyteDirectory]:
+        return make_dirs()
+
+    wf()
+    wf()
+    assert n_cached_task_calls == 1
+
+    (tmp_path / "dir-1" / "a.txt").unlink()
+    (tmp_path / "dir-1").rmdir()
+    out = wf()
+    assert n_cached_task_calls == 2
+    assert pathlib.Path(out[0].path).name == "dir-2"
 
 
 def test_import_flytekit_does_not_import_diskcache_community():
