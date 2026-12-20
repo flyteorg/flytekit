@@ -377,12 +377,21 @@ class RunLevelParams(PyFlyteParams):
         return [get_option_from_metadata(f.metadata) for f in fields(cls) if f.metadata]
 
 
-def load_naive_entity(module_name: str, entity_name: str, project_root: str) -> typing.Union[WorkflowBase, PythonTask]:
+def load_naive_entity(
+    module_name: str,
+    entity_name: str,
+    project_root: str,
+    serialization_settings: typing.Optional[SerializationSettings] = None,
+) -> typing.Union[WorkflowBase, PythonTask]:
     """
     Load the workflow of a script file.
     N.B.: it assumes that the file is self-contained, in other words, there are no relative imports.
+    :param serialization_settings: Set when the entity is loaded to be registered rather than executed locally,
+      so that code checking the context (e.g. ImageSpec.is_container) knows it is not running in the task image.
     """
     flyte_ctx_builder = context_manager.FlyteContextManager.current_context().new_builder()
+    if serialization_settings is not None:
+        flyte_ctx_builder = flyte_ctx_builder.with_serialization_settings(serialization_settings)
     with context_manager.FlyteContextManager.with_context(flyte_ctx_builder):
         with module_loader.add_sys_path(project_root):
             importlib.import_module(module_name)
@@ -1187,7 +1196,12 @@ class WorkflowCommand(click.RichGroup):
         if self._should_delete:
             run_level_params.computed_params.temp_file_name = self._filename
 
-        entity = load_naive_entity(module, exe_entity, project_root)
+        serialization_settings = None
+        if run_level_params.is_remote:
+            serialization_settings = SerializationSettings(
+                image_config=run_level_params.image_config, source_root=project_root
+            )
+        entity = load_naive_entity(module, exe_entity, project_root, serialization_settings)
 
         return self._create_command(ctx, exe_entity, run_level_params, entity, entity_type)
 

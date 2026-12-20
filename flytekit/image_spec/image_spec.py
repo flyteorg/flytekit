@@ -274,8 +274,13 @@ class ImageSpec:
         """
         from flytekit.core.context_manager import ExecutionState, FlyteContextManager
 
-        state = FlyteContextManager.current_context().execution_state
+        ctx = FlyteContextManager.current_context()
+        state = ctx.execution_state
         if state and state.mode and state.mode != ExecutionState.Mode.LOCAL_WORKFLOW_EXECUTION:
+            return os.environ.get(_F_IMG_ID) == self.id
+        if (state is None or state.mode is None) and ctx.serialization_settings is not None:
+            # Entities are being loaded for serialization/registration (e.g. pyflyte register or
+            # pyflyte run --remote), so the code is not running in the image built from this spec.
             return os.environ.get(_F_IMG_ID) == self.id
         return True
 

@@ -99,6 +99,31 @@ def test_pyflyte_run_wf(remote, remote_flag, workflow_file):
         assert result.exit_code == 0
 
 
+def test_pyflyte_run_remote_skips_image_spec_only_imports(tmp_path):
+    """ImageSpec.is_container() must be False while pyflyte run --remote loads the module (flyteorg/flyte#6518)."""
+    wf_file = tmp_path / "is_container_wf.py"
+    wf_file.write_text(
+        "from flytekit import ImageSpec, task, workflow\n"
+        "image_spec = ImageSpec(name='isc', registry='localhost:30000', packages=['not_installed_pkg_6518'])\n"
+        "if image_spec.is_container():\n"
+        "    import not_installed_pkg_6518\n"
+        "@task\n"
+        "def t1() -> int:\n"
+        "    return 1\n"
+        "@workflow\n"
+        "def wf() -> int:\n"
+        "    return t1()\n"
+    )
+    with mock.patch("flytekit.configuration.plugin.FlyteRemote"):
+        runner = CliRunner()
+        result = runner.invoke(
+            pyflyte.main,
+            ["run", "--remote", str(wf_file), "wf", "--help"],
+            catch_exceptions=False,
+        )
+    assert result.exit_code == 0
+
+
 @pytest.mark.parametrize("workflow_file", [WorkflowFileLocation.NORMAL], indirect=["workflow_file"])
 @pytest.mark.parametrize(
     "interruptible_cli_val,expected_interruptible_override",
