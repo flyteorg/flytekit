@@ -277,7 +277,12 @@ class DurationParamType(click.ParamType):
             return value
         if value is None:
             raise click.BadParameter("None value cannot be converted to a Duration type.")
-        return datetime.timedelta(seconds=parse(value))
+        if isinstance(value, datetime.timedelta):
+            return value
+        seconds = parse(value) if isinstance(value, str) else None
+        if seconds is None:
+            raise click.BadParameter(f"Could not parse duration {value!r}, expected e.g. '1:24', '10 days' or '5m'.")
+        return datetime.timedelta(seconds=seconds)
 
 
 class EnumParamType(click.Choice):
@@ -345,6 +350,41 @@ class JsonParamType(click.ParamType):
     def __init__(self, python_type: typing.Type):
         super().__init__()
         self._python_type = python_type
+
+    @staticmethod
+    def _contains_datetime_type(t: typing.Type) -> bool:
+        if t in (datetime.datetime, datetime.date, datetime.timedelta):
+            return True
+        return any(JsonParamType._contains_datetime_type(arg) for arg in get_args(t))
+
+    @staticmethod
+    def _convert_datetime_values(
+        value: typing.Any, t: typing.Type, param: typing.Optional[click.Parameter], ctx: typing.Optional[click.Context]
+    ) -> typing.Any:
+        """
+        JSON has no date/time types, so dates, datetimes and durations nested in lists or dicts arrive as strings.
+        Convert them the same way as top-level inputs of these types.
+        """
+        if value is None:
+            return None
+        if t is datetime.datetime:
+            return DateTimeType().convert(value, param, ctx)
+        if t is datetime.date:
+            dt = DateTimeType().convert(value, param, ctx)
+            return dt.date() if isinstance(dt, datetime.datetime) else dt
+        if t is datetime.timedelta:
+            return DurationParamType().convert(value, param, ctx)
+        origin, args = typing.get_origin(t), get_args(t)
+        if origin is list and isinstance(value, list) and args:
+            return [JsonParamType._convert_datetime_values(v, args[0], param, ctx) for v in value]
+        if origin is dict and isinstance(value, dict) and len(args) == 2:
+            return {k: JsonParamType._convert_datetime_values(v, args[1], param, ctx) for k, v in value.items()}
+        if origin in (typing.Union, types.UnionType):
+            non_none = [a for a in args if a is not type(None)]
+            # Only Optional[X] is unambiguous; other unions are left to the type engine.
+            if len(non_none) == 1:
+                return JsonParamType._convert_datetime_values(value, non_none[0], param, ctx)
+        return value
 
     def _parse(self, value: typing.Any, param: typing.Optional[click.Parameter]):
         if type(value) == dict or type(value) == list:
@@ -416,6 +456,8 @@ class JsonParamType(click.ParamType):
             elif isinstance(parsed_value, dict) and has_nested_dataclass(get_args(self._python_type)[1]):
                 j = JsonParamType(get_args(self._python_type)[1])
                 return {k: j.convert(v, param, ctx) for k, v in parsed_value.items()}
+            elif self._contains_datetime_type(self._python_type):
+                return self._convert_datetime_values(parsed_value, self._python_type, param, ctx)
 
             return parsed_value
 
