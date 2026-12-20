@@ -144,6 +144,9 @@ def test_duration_type():
     with pytest.raises(click.BadParameter):
         t.convert(None, None, None)
 
+    with pytest.raises(click.BadParameter):
+        t.convert("not a duration", None, None)
+
 
 # write a helper function that calls convert and checks the result
 def _datetime_helper(t: click.ParamType, value: str, expected: datetime):
@@ -221,6 +224,38 @@ def test_json_type():
         yaml.dump({"a": "b"}, f)
         f.flush()
         assert t.convert(value=f.name, param=None, ctx=None) == {"a": "b"}
+
+
+def test_json_type_with_dates_and_durations():
+    from datetime import date
+
+    t = JsonParamType(typing.List[datetime])
+    assert t.convert('["2024-01-01T10:00:00", "2024-01-01 + 1d"]', None, None) == [
+        datetime(2024, 1, 1, 10),
+        datetime(2024, 1, 2),
+    ]
+    assert JsonParamType(typing.List[date]).convert('["2024-01-01"]', None, None) == [date(2024, 1, 1)]
+    assert JsonParamType(typing.Dict[str, timedelta]).convert('{"a": "1 day", "b": "5m"}', None, None) == {
+        "a": timedelta(days=1),
+        "b": timedelta(minutes=5),
+    }
+    nested = JsonParamType(typing.Dict[str, typing.List[Optional[datetime]]])
+    assert nested.convert('{"a": ["2024-01-01", null]}', None, None) == {"a": [datetime(2024, 1, 1), None]}
+
+    with pytest.raises(click.BadParameter):
+        t.convert('["not-a-date"]', None, None)
+    with pytest.raises(click.BadParameter):
+        JsonParamType(typing.List[timedelta]).convert('["not a duration"]', None, None)
+
+
+def test_literal_converter_list_of_datetimes_remote():
+    pt = typing.List[datetime]
+    ctx = FlyteContextManager.current_context()
+    lt = TypeEngine.to_literal_type(pt)
+    lc = FlyteLiteralConverter(ctx, literal_type=lt, python_type=pt, is_remote=True)
+    click_ctx = click.Context(click.Command("test_command"), obj={"remote": True})
+    value = lc.click_type.convert('["2024-01-01T10:00:00"]', dummy_param, click_ctx)
+    assert lc.convert(click_ctx, dummy_param, value) == TypeEngine.to_literal(ctx, [datetime(2024, 1, 1, 10)], pt, lt)
 
 
 def test_key_value_callback():
