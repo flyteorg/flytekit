@@ -1128,6 +1128,12 @@ class LiteralTypeTransformer(TypeTransformer[object]):
 
         return base_type
 
+    @staticmethod
+    def _check_allowed_value(python_type: Type, python_val: typing.Any):
+        allowed = get_args(python_type)
+        if python_val not in allowed:
+            raise TypeTransformerFailedError(f"Value {python_val!r} is not one of the allowed values {list(allowed)}")
+
     def get_literal_type(self, t: Type) -> LiteralType:
         base_type = self.get_base_type(t)
         vals = list(get_args(t))
@@ -1151,12 +1157,15 @@ class LiteralTypeTransformer(TypeTransformer[object]):
     def to_literal(self, ctx: FlyteContext, python_val: T, python_type: Type, expected: LiteralType) -> Literal:
         base_type = self.get_base_type(python_type)
         base_transformer: TypeTransformer[object] = TypeEngine.get_transformer(base_type)
+        self._check_allowed_value(python_type, python_val)
         return base_transformer.to_literal(ctx, python_val, python_type, expected)
 
     def to_python_value(self, ctx: FlyteContext, lv: Literal, expected_python_type: Type) -> object:
         base_type = self.get_base_type(expected_python_type)
         base_transformer: TypeTransformer[object] = TypeEngine.get_transformer(base_type)
-        return base_transformer.to_python_value(ctx, lv, base_type)
+        python_val = base_transformer.to_python_value(ctx, lv, base_type)
+        self._check_allowed_value(expected_python_type, python_val)
+        return python_val
 
     def guess_python_type(self, literal_type: LiteralType) -> Type:
         if literal_type.annotation and literal_type.annotation.annotations:
@@ -1166,7 +1175,8 @@ class LiteralTypeTransformer(TypeTransformer[object]):
     def assert_type(self, python_type: Type, python_val: T):
         base_type = self.get_base_type(python_type)
         base_transformer: TypeTransformer[object] = TypeEngine.get_transformer(base_type)
-        return base_transformer.assert_type(base_type, python_val)
+        base_transformer.assert_type(base_type, python_val)
+        self._check_allowed_value(python_type, python_val)
 
 
 def _handle_json_schema_property(
