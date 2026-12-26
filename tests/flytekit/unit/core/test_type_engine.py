@@ -4064,6 +4064,42 @@ def test_literal_transformer_mixed_base_types():
         TypeEngine.get_transformer(t).get_literal_type(t)
 
 
+@pytest.mark.parametrize(
+    "t, bad_value",
+    [(typing.Literal["outcome", "income"], "bogus"), (typing.Literal[1, 2, 3], 7)],
+)
+def test_literal_transformer_rejects_value_outside_literal(t, bad_value):
+    ctx = FlyteContext.current_context()
+    transformer = TypeEngine.get_transformer(t)
+    lt = transformer.get_literal_type(t)
+
+    with pytest.raises(TypeTransformerFailedError, match="not one of the allowed values"):
+        TypeEngine.to_literal(ctx, bad_value, t, lt)
+    with pytest.raises(TypeTransformerFailedError, match="not one of the allowed values"):
+        transformer.assert_type(t, bad_value)
+
+    base_type = type(bad_value)
+    lv = TypeEngine.to_literal(ctx, bad_value, base_type, TypeEngine.to_literal_type(base_type))
+    with pytest.raises(TypeTransformerFailedError, match="not one of the allowed values"):
+        TypeEngine.to_python_value(ctx, lv, t)
+
+
+def test_literal_task_rejects_value_outside_literal():
+    @task
+    def echo(x: typing.Literal["outcome", "income"]) -> typing.Literal["outcome", "income"]:
+        return x
+
+    @task
+    def make(x: str) -> typing.Literal["outcome", "income"]:
+        return x
+
+    assert echo(x="income") == "income"
+    with pytest.raises(TypeError, match="not one of the allowed values"):
+        echo(x="bogus")
+    with pytest.raises(TypeError, match="not one of the allowed values"):
+        make(x="bogus")
+
+
 def test_literal_map_to_kwargs_empty_inputs():
     """
     Test that literal_map_to_kwargs handles empty input correctly without
