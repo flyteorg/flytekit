@@ -23,7 +23,6 @@ class FlyteIterator:
         return self._length
 
     def __iter__(self):
-        self._index = 0
         return self
 
     def __next__(self):
