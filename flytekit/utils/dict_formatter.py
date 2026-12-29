@@ -74,6 +74,13 @@ def format_dict(
                     original_dict = replace_placeholder(service, original_dict, match, str(nested_value))
             elif match == "idempotence_token" and idempotence_token:
                 original_dict = replace_placeholder(service, original_dict, match, idempotence_token)
+            elif match in update_dict:
+                # Plain (non-nested) placeholder, e.g. "{endpoint_config_name}".
+                # Placeholders with no matching key are left untouched so that
+                # literal braces in templates keep working.
+                if f"{{{match}}}" == original_dict:
+                    return update_dict[match]
+                original_dict = replace_placeholder(service, original_dict, match, str(update_dict[match]))
         return original_dict
 
     if isinstance(original_dict, list):
