@@ -18,6 +18,7 @@ import yaml
 from click import Parameter
 from click import __version__ as click_version
 from dataclasses_json import DataClassJsonMixin, dataclass_json
+from mashumaro.codecs.json import JSONDecoder
 from packaging.version import Version
 from pytimeparse import parse
 
@@ -25,7 +26,7 @@ from flytekit import BlobType, FlyteContext, Literal, LiteralType, StructuredDat
 from flytekit.core.artifact import ArtifactQuery
 from flytekit.core.data_persistence import FileAccessProvider
 from flytekit.core.resources import Resources
-from flytekit.core.type_engine import TypeEngine
+from flytekit.core.type_engine import TypeEngine, _get_pydantic_dialect
 from flytekit.models.types import SimpleType
 from flytekit.remote.remote_fs import FlytePathResolver
 from flytekit.types.directory import FlyteDirectory
@@ -442,6 +443,11 @@ class JsonParamType(click.ParamType):
 
             # The behavior of the Pydantic v1 plugin.
             return self._python_type.parse_raw(json.dumps(parsed_value))
+
+        dialect = _get_pydantic_dialect(self._python_type)
+        if dialect is not None:
+            # dataclasses_json would leave the Pydantic models in the dataclass as dicts.
+            return JSONDecoder(self._python_type, default_dialect=dialect).decode(json.dumps(parsed_value))
 
         # Ensure that the python type has `from_json` function
         if not hasattr(self._python_type, "from_json"):

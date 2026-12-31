@@ -33,6 +33,7 @@ from google.protobuf.message import Message
 from google.protobuf.struct_pb2 import Struct
 from mashumaro.codecs.json import JSONDecoder, JSONEncoder
 from mashumaro.codecs.msgpack import MessagePackDecoder, MessagePackEncoder
+from mashumaro.dialect import Dialect
 from mashumaro.mixins.json import DataClassJSONMixin
 from typing_extensions import Annotated, get_args, get_origin
 
@@ -95,6 +96,20 @@ class BatchSize:
     @property
     def val(self) -> int:
         return self._val
+
+
+def _get_pydantic_dialect(python_type: Any) -> Optional[Type[Dialect]]:
+    """
+    The mashumaro dialect for the Pydantic models used in python_type, or None if it doesn't use any.
+    """
+    if not is_imported("pydantic"):
+        return None
+    try:
+        from flytekit.extras.pydantic_transformer.dialect import get_pydantic_dialect
+    except ImportError:
+        # Flytekit only supports pydantic v2.
+        return None
+    return get_pydantic_dialect(python_type)
 
 
 def get_batch_size(t: Type) -> Optional[int]:
@@ -266,7 +281,11 @@ class TypeTransformer(typing.Generic[T]):
             try:
                 decoder = self._msgpack_decoder[expected_python_type]
             except KeyError:
-                decoder = MessagePackDecoder(expected_python_type, pre_decoder_func=_default_msgpack_decoder)
+                decoder = MessagePackDecoder(
+                    expected_python_type,
+                    default_dialect=_get_pydantic_dialect(expected_python_type),
+                    pre_decoder_func=_default_msgpack_decoder,
+                )
                 self._msgpack_decoder[expected_python_type] = decoder
             python_val = decoder.decode(binary_idl_object.value)
 
@@ -639,10 +658,16 @@ class DataclassTransformer(TypeTransformer[object]):
 
         schema = None
         try:
-            # This produce JSON SCHEMA draft 2020-12
-            from mashumaro.jsonschema import build_json_schema
+            # Both produce JSON SCHEMA draft 2020-12
+            if _get_pydantic_dialect(t) is not None:
+                # mashumaro can't describe Pydantic models, but Pydantic can describe dataclasses.
+                from pydantic import TypeAdapter
 
-            schema = build_json_schema(cast(DataClassJSONMixin, self._get_origin_type_in_annotation(t))).to_dict()
+                schema = TypeAdapter(t).json_schema()
+            else:
+                from mashumaro.jsonschema import build_json_schema
+
+                schema = build_json_schema(cast(DataClassJSONMixin, self._get_origin_type_in_annotation(t))).to_dict()
         except Exception as e:
             logger.error(
                 f"Failed to extract schema for object {t}, error: {e}\n"
@@ -725,7 +750,7 @@ class DataclassTransformer(TypeTransformer[object]):
             try:
                 encoder = self._json_encoder[python_type]
             except KeyError:
-                encoder = JSONEncoder(python_type)
+                encoder = JSONEncoder(python_type, default_dialect=_get_pydantic_dialect(python_type))
                 self._json_encoder[python_type] = encoder
 
             try:
@@ -767,7 +792,7 @@ class DataclassTransformer(TypeTransformer[object]):
             try:
                 encoder = self._msgpack_encoder[python_type]
             except KeyError:
-                encoder = MessagePackEncoder(python_type)
+                encoder = MessagePackEncoder(python_type, default_dialect=_get_pydantic_dialect(python_type))
                 self._msgpack_encoder[python_type] = encoder
 
             try:
@@ -937,7 +962,11 @@ class DataclassTransformer(TypeTransformer[object]):
                 try:
                     decoder = self._msgpack_decoder[expected_python_type]
                 except KeyError:
-                    decoder = MessagePackDecoder(expected_python_type, pre_decoder_func=_default_msgpack_decoder)
+                    decoder = MessagePackDecoder(
+                        expected_python_type,
+                        default_dialect=_get_pydantic_dialect(expected_python_type),
+                        pre_decoder_func=_default_msgpack_decoder,
+                    )
                     self._msgpack_decoder[expected_python_type] = decoder
                 dc = decoder.decode(binary_idl_object.value)
 
@@ -968,7 +997,7 @@ class DataclassTransformer(TypeTransformer[object]):
             try:
                 decoder = self._json_decoder[expected_python_type]
             except KeyError:
-                decoder = JSONDecoder(expected_python_type)
+                decoder = JSONDecoder(expected_python_type, default_dialect=_get_pydantic_dialect(expected_python_type))
                 self._json_decoder[expected_python_type] = decoder
 
             dc = decoder.decode(json_str)
@@ -2259,7 +2288,7 @@ class DictTransformer(AsyncTypeTransformer[dict]):
         try:
             try:
                 # JSONEncoder is mashumaro's codec and this can triggered Flyte Types customized serialization and deserialization.
-                encoder = JSONEncoder(python_type)
+                encoder = JSONEncoder(python_type, default_dialect=_get_pydantic_dialect(python_type))
                 json_str = encoder.encode(v)
             except NotImplementedError:
                 raise NotImplementedError(
@@ -2294,7 +2323,7 @@ class DictTransformer(AsyncTypeTransformer[dict]):
 
         try:
             # Handle dictionaries with non-string keys (e.g., Dict[int, Type])
-            encoder = MessagePackEncoder(python_type)
+            encoder = MessagePackEncoder(python_type, default_dialect=_get_pydantic_dialect(python_type))
             msgpack_bytes = encoder.encode(v)
             return Literal(scalar=Scalar(binary=Binary(value=msgpack_bytes, tag=MESSAGEPACK)))
         except TypeError as e:
@@ -2437,7 +2466,11 @@ class DictTransformer(AsyncTypeTransformer[dict]):
                 try:
                     decoder = self._msgpack_decoder[expected_python_type]
                 except KeyError:
-                    decoder = MessagePackDecoder(expected_python_type, pre_decoder_func=_default_msgpack_decoder)
+                    decoder = MessagePackDecoder(
+                        expected_python_type,
+                        default_dialect=_get_pydantic_dialect(expected_python_type),
+                        pre_decoder_func=_default_msgpack_decoder,
+                    )
                     self._msgpack_decoder[expected_python_type] = decoder
 
                 return decoder.decode(msgpack_bytes)

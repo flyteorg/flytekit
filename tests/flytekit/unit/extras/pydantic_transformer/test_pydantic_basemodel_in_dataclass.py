@@ -1,12 +1,14 @@
-import pytest
-from pydantic import BaseModel
+import enum
+import typing
+from dataclasses import dataclass, field
+
+from pydantic import BaseModel, ConfigDict, computed_field
 
 from flytekit import task, workflow
-
-"""
-This should be supported in the future.
-Issue Link: https://github.com/flyteorg/flyte/issues/5925
-"""
+from flytekit.core.context_manager import FlyteContextManager
+from flytekit.core.type_engine import TypeEngine
+from flytekit.interaction.click_types import JsonParamType
+from flytekit.types.file import FlyteFile
 
 
 def test_pydantic_basemodel_in_dataclass():
@@ -64,13 +66,7 @@ def test_pydantic_basemodel_in_dataclass():
 
     # Create an instance of DC and run the workflow
     dc_instance = DC()
-    with pytest.raises(Exception) as excinfo:
-        wf(dc=dc_instance)
-
-    # Assert that the error message contains "UnserializableField"
-    assert "is not serializable" in str(
-        excinfo.value
-    ), f"Unexpected error: {excinfo.value}"
+    wf(dc=dc_instance)
 
 
 def test_pydantic_basemodel_in_pydantic_dataclass():
@@ -129,10 +125,109 @@ def test_pydantic_basemodel_in_pydantic_dataclass():
 
     # Create an instance of DC and run the workflow
     dc_instance = DC()
-    with pytest.raises(Exception) as excinfo:
-        wf(dc=dc_instance)
+    wf(dc=dc_instance)
 
-    # Assert that the error message contains "UnserializableField"
-    assert "is not serializable" in str(
-        excinfo.value
-    ), f"Unexpected error: {excinfo.value}"
+
+class Color(enum.Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    a: int = -1
+    color: Color = Color.RED
+
+    @computed_field
+    @property
+    def double(self) -> int:
+        return self.a * 2
+
+
+class OtherModel(BaseModel):
+    name: str
+
+
+@dataclass
+class Inner:
+    model: Model
+
+
+@dataclass
+class Outer:
+    inner: Inner
+    models: typing.List[Model] = field(default_factory=list)
+    by_id: typing.Dict[int, Model] = field(default_factory=dict)
+    optional: typing.Optional[Model] = None
+    union: typing.Union[OtherModel, Model, None] = None
+
+
+def _round_trip(value, python_type):
+    ctx = FlyteContextManager.current_context()
+    lt = TypeEngine.to_literal_type(python_type)
+    lv = TypeEngine.to_literal(ctx, value, python_type, lt)
+    return TypeEngine.to_python_value(ctx, lv, python_type)
+
+
+def test_basemodel_nested_in_dataclass_fields():
+    value = Outer(
+        inner=Inner(Model(a=1, color=Color.BLUE)),
+        models=[Model(a=2)],
+        by_id={3: Model(a=3)},
+        optional=Model(a=4),
+        union=Model(a=5),
+    )
+    assert _round_trip(value, Outer) == value
+    assert _round_trip({1: value.inner}, typing.Dict[int, Inner]) == {1: value.inner}
+
+    only_defaults = Outer(inner=Inner(Model()))
+    assert _round_trip(only_defaults, Outer) == only_defaults
+
+
+def test_dataclass_with_basemodel_has_schema():
+    lt = TypeEngine.to_literal_type(Outer)
+    # mashumaro alone can't describe a dataclass that has a default for a field with a model in it.
+    assert lt.metadata["title"] == "Outer"
+    assert set(lt.metadata["properties"]) == {"inner", "models", "by_id", "optional", "union"}
+    assert lt.structure.dataclass_type["optional"].union_type is not None
+
+    guessed = TypeEngine.guess_python_type(lt)
+    assert [f for f in guessed.__annotations__] == ["inner", "models", "by_id", "optional", "union"]
+
+
+def test_attribute_access_to_basemodels_in_dataclass():
+    @task
+    def total(models: typing.List[Model]) -> int:
+        return sum(m.a for m in models)
+
+    @task
+    def value(model: Model) -> int:
+        return model.a
+
+    @workflow
+    def wf(o: Outer) -> typing.Tuple[int, int, int]:
+        return total(models=o.models), value(model=o.models[1]), value(model=o.inner.model)
+
+    assert wf(o=Outer(inner=Inner(Model(a=7)), models=[Model(a=1), Model(a=2)])) == (3, 2, 7)
+
+
+def test_flytefile_in_basemodel_in_dataclass(tmp_path):
+    class FileModel(BaseModel):
+        file: FlyteFile
+
+    @dataclass
+    class DC:
+        model: FileModel
+
+    path = tmp_path / "in.txt"
+    path.write_text("hello")
+
+    result = _round_trip(DC(FileModel(file=FlyteFile(str(path)))), DC)
+    with open(result.model.file) as f:
+        assert f.read() == "hello"
+
+
+def test_cli_input_for_basemodel_in_dataclass():
+    value = JsonParamType(Outer).convert('{"inner": {"model": {"a": 1}}, "models": [{"a": 2}]}', None, None)
+    assert value == Outer(inner=Inner(Model(a=1)), models=[Model(a=2)])
