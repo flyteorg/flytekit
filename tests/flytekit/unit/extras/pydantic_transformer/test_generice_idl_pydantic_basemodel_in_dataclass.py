@@ -71,13 +71,7 @@ def test_pydantic_basemodel_in_dataclass():
 
     # Create an instance of DC and run the workflow
     dc_instance = DC()
-    with pytest.raises(Exception) as excinfo:
-        wf(dc=dc_instance)
-
-    # Assert that the error message contains "UnserializableField"
-    assert "is not serializable" in str(
-        excinfo.value
-    ), f"Unexpected error: {excinfo.value}"
+    wf(dc=dc_instance)
 
 
 def test_pydantic_basemodel_in_pydantic_dataclass():
@@ -136,10 +130,4 @@ def test_pydantic_basemodel_in_pydantic_dataclass():
 
     # Create an instance of DC and run the workflow
     dc_instance = DC()
-    with pytest.raises(Exception) as excinfo:
-        wf(dc=dc_instance)
-
-    # Assert that the error message contains "UnserializableField"
-    assert "is not serializable" in str(
-        excinfo.value
-    ), f"Unexpected error: {excinfo.value}"
+    wf(dc=dc_instance)

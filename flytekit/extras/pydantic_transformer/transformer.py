@@ -74,6 +74,23 @@ def _strip_computed_fields(tp: Any, data: Any) -> Any:
     return data
 
 
+def dump_model(python_val: BaseModel) -> Any:
+    """
+    Convert a model to plain Python objects. This goes through JSON to handle enums in the model.
+    More details: https://github.com/flyteorg/flytekit/pull/2792
+    """
+    return json.loads(python_val.model_dump_json())
+
+
+def load_model(python_type: Type[BaseModel], data: Any) -> BaseModel:
+    """
+    Inverse of ``dump_model``.
+    """
+    return python_type.model_validate_json(
+        json.dumps(_strip_computed_fields(python_type, data)), strict=False, context={"deserialize": True}
+    )
+
+
 class PydanticTransformer(TypeTransformer[BaseModel]):
     def __init__(self):
         super().__init__("Pydantic Transformer", BaseModel, enable_type_assertions=False)
@@ -121,27 +138,16 @@ class PydanticTransformer(TypeTransformer[BaseModel]):
         python_type: Type[BaseModel],
         expected: types.LiteralType,
     ) -> Literal:
-        """
-        For pydantic basemodel, we have to go through json first.
-        This is for handling enum in basemodel.
-        More details: https://github.com/flyteorg/flytekit/pull/2792
-        """
         if str2bool(os.getenv(FLYTE_USE_OLD_DC_FORMAT)):
             return self.to_generic_literal(ctx, python_val, python_type, expected)
 
-        json_str = python_val.model_dump_json()
-        dict_obj = json.loads(json_str)
-        msgpack_bytes = msgpack.dumps(dict_obj)
+        msgpack_bytes = msgpack.dumps(dump_model(python_val))
         return Literal(scalar=Scalar(binary=Binary(value=msgpack_bytes, tag=MESSAGEPACK)))
 
     def from_binary_idl(self, binary_idl_object: Binary, expected_python_type: Type[BaseModel]) -> BaseModel:
         if binary_idl_object.tag == MESSAGEPACK:
             dict_obj = msgpack.loads(binary_idl_object.value, strict_map_key=False)
-            json_str = json.dumps(_strip_computed_fields(expected_python_type, dict_obj))
-            python_val = expected_python_type.model_validate_json(
-                json_data=json_str, strict=False, context={"deserialize": True}
-            )
-            return python_val
+            return load_model(expected_python_type, dict_obj)
         else:
             raise TypeTransformerFailedError(f"Unsupported binary format: `{binary_idl_object.tag}`")
 
@@ -156,9 +162,7 @@ class PydanticTransformer(TypeTransformer[BaseModel]):
             return self.from_binary_idl(lv.scalar.binary, expected_python_type)  # type: ignore
 
         dict_obj = json.loads(_json_format.MessageToJson(lv.scalar.generic))
-        json_str = json.dumps(_strip_computed_fields(expected_python_type, dict_obj))
-        python_val = expected_python_type.model_validate_json(json_str, strict=False, context={"deserialize": True})
-        return python_val
+        return load_model(expected_python_type, dict_obj)
 
 
 TypeEngine.register(PydanticTransformer())

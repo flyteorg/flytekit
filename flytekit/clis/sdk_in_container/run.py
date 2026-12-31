@@ -44,7 +44,7 @@ from flytekit.core.artifact import ArtifactQuery
 from flytekit.core.base_task import PythonTask
 from flytekit.core.data_persistence import FileAccessProvider
 from flytekit.core.resources import Resources, ResourceSpec
-from flytekit.core.type_engine import TypeEngine
+from flytekit.core.type_engine import TypeEngine, _get_pydantic_dialect
 from flytekit.core.workflow import PythonFunctionWorkflow, WorkflowBase
 from flytekit.exceptions.system import FlyteSystemException
 from flytekit.exceptions.user import FlyteEntityNotFoundException
@@ -515,7 +515,7 @@ def to_click_option(
                     # pydantic v1
                     default_val = default_val.json()
                 else:
-                    encoder = JSONEncoder(python_type)
+                    encoder = JSONEncoder(python_type, default_dialect=_get_pydantic_dialect(python_type))
                     default_val = encoder.encode(default_val)
         if literal_var.type.metadata:
             description_extra = f": {json.dumps(literal_var.type.metadata)}"
